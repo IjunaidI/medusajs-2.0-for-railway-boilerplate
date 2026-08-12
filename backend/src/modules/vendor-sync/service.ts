@@ -1,4 +1,4 @@
-import { MedusaService } from "@medusajs/framework/utils"
+import { ContainerRegistrationKeys, MedusaService } from "@medusajs/framework/utils"
 import type { MedusaContainer } from "@medusajs/framework/types"
 import VendorFeedRun from "./models/vendor-feed-run"
 import VendorFeedStaging from "./models/vendor-feed-staging"
@@ -34,6 +34,7 @@ import {
   isRunSuperseded,
   canApprove,
 } from "./pipeline/lifecycle-guards"
+import { pruneStagedRuns, resolveStagingRetention } from "./pipeline/staging-retention"
 
 interface Logger {
   info(message: string, ...args: any[]): void
@@ -221,6 +222,53 @@ class VendorSyncService extends MedusaService({
     })
     const vendorMaxDeadRatio = (this.options_.vendors ?? {})[vendorCode]?.maxDeadRatio
     return { checker, maxDeadRatio: vendorMaxDeadRatio ?? opts.maxDeadRatio }
+  }
+
+  /**
+   * WB-129: housekeeping after a run reaches a terminal state.
+   *
+   * `vendor_feed_staging` / `vendor_stock_staging` are append-only, and every
+   * run — including each 3-hourly stock tick, since `runStockOnly` calls the
+   * same full `stageFeed()` — writes a complete feed snapshot. Unpruned, that
+   * grew the production database ~1 GB/day. This keeps the newest N snapshots
+   * per vendor and drops the rest.
+   *
+   * Runs after FAILURES too, not just successes: failed runs stage rows before
+   * they fail (observed on prod, where `failed` wheels runs held full
+   * snapshots), so pruning only on success would let a bad-feed stretch grow
+   * unbounded again.
+   *
+   * NEVER throws. Retention is housekeeping and is not worth turning a
+   * completed sync into a failed one.
+   */
+  private async pruneStagingSafely(
+    vendorCode: string,
+    container?: MedusaContainer
+  ): Promise<void> {
+    try {
+      const cfg = resolveStagingRetention(
+        (this.options_ as any).stagingRetention,
+        this.logger_
+      )
+      if (!cfg.enabled) return
+      // Must be the GLOBAL container (the cron's / the caller's), never
+      // `this.container_` — the module cradle cannot resolve core
+      // registrations such as PG_CONNECTION.
+      const knex = container?.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+      if (!knex) {
+        this.logger_.warn(
+          `[vendor-sync] [${vendorCode}] staging prune skipped: no pg connection in scope`
+        )
+        return
+      }
+      await pruneStagedRuns({ knex, logger: this.logger_ }, vendorCode, {
+        keep: cfg.keepRuns,
+      })
+    } catch (err: any) {
+      this.logger_.warn(
+        `[vendor-sync] [${vendorCode}] staging prune failed: ${err.message}`
+      )
+    }
   }
 
   /**
@@ -583,6 +631,9 @@ class VendorSyncService extends MedusaService({
         )
       })
       return
+    } finally {
+      // WB-129: after the terminal status is written, on BOTH paths.
+      await this.pruneStagingSafely(vendorCode, container)
     }
   }
 
@@ -698,6 +749,11 @@ class VendorSyncService extends MedusaService({
     } catch (err: any) {
       await (this as any).updateVendorFeedRuns({ id: runId, status: "failed", error_message: err.message?.slice(0, 2000), finished_at: new Date() }).catch(() => {})
       return { runId }
+    } finally {
+      // WB-129: after the terminal status is written, on BOTH paths. The stock
+      // tick is the heaviest writer here — it stages a full feed snapshot every
+      // 3 hours — so this is the call site that matters most.
+      await this.pruneStagingSafely(vendorCode, container)
     }
   }
 

@@ -1438,3 +1438,50 @@
 - fix: a subscriber on `order.placed` / `order.canceled` / `order.return_received` emitting `product.updated` per distinct product (the plugin's own documented entry point — one product re-indexed per event, no coupling to plugin internals; nothing else here listens to that event). Cancellation and returns are included so a RESTOCK is reflected too. Never throws — that would have the event bus retry a completed purchase — and failures log through the Medusa logger naming the consequence.
 - verify: place a test order for the last unit of a variant, then confirm the product's `in_stock` flips in Meilisearch within seconds instead of at 04:00.
 - refs: [plan](../in-progress/plans/2026-07-30-g14-client-video-fixes-plan.md)
+
+## Ops · Production database growth (2026-08-12)
+
+> Investigated 2026-08-12 after the production Postgres volume went 7 GB → 21 GB in 14 days.
+> Root-caused against the live DB read-only; cleanup shipped, the durable fix is WB-129.
+
+### WB-129 · Vendor-sync staging tables are append-only — the DB grows ~1 GB/day   [CRITICAL]
+- status: **done (code) 2026-08-12 on `feat/wb-129-staging-retention`** — one-shot cleanup (`vendor-sync-prune-staging.ts` + `.sql`, commit on `main`) AND the durable retention hook (`3eb1833`, `a3001c7`, `afc915c`). ⚠️ **The one-shot cleanup must still be RUN against prod** — the hook bounds future growth but a DELETE never shrinks table files, so the existing 17.6 GB needs `--vacuum-full`.
+- durable fix (2026-08-12): `pipeline/staging-retention.ts` — `resolveRetention` (pure decision core, `holdsRows` injected so it is testable without a DB) + `pruneStagedRuns` (indexed probe + chunked `run_id` deletes) + `resolveStagingRetention` (config). Called from `executeRun` and `runStockOnly` in a `finally`, so it prunes after **failed** runs too — failed runs stage rows before they fail, so success-only pruning would let a bad-feed stretch grow unbounded again. Never throws: a prune failure logs and the run's own outcome stands. knex comes from the caller's GLOBAL container, never `this.container_` (the module cradle cannot resolve `PG_CONNECTION`). Config `stagingRetention: { enabled, keepRuns }` in `medusa-config.js` from `VENDOR_SYNC_STAGING_PRUNE_ENABLED` / `VENDOR_SYNC_STAGING_KEEP_RUNS`, **defaulting to ENABLED** — the inverse of `imageCheck`, because a silently-disabled prune IS the bug. Gate: `pnpm test:sync` **542 passing** (+15), tsc clean.
+- area: backend/vendor-sync (pipeline/stage.ts, jobs/vendor-sync-stock-tick.ts)
+- evidence (measured on prod `trolley.proxy.rlwy.net`, 2026-08-12): database **18 GB**, of which
+  `vendor_feed_staging` **13 GB** (5,346,954 rows) and `vendor_stock_staging` **4.6 GB** (13,951,835 rows)
+  — **17.6 GB of 18 GB is these two tables**; the entire real catalog is ~600 MB. No table bloat
+  (zero tables over the dead-tuple threshold), no replication slots, WAL a healthy 272 MB — these are
+  **live rows**, not a vacuum problem.
+- problem: both tables are append-only scratch space and nothing ever deletes them. Every run writes a
+  full snapshot of the vendor feed — `vendor_feed_staging` carries TWO json blobs per SKU (`row_json` +
+  `normalized`, ~1.7 kB combined), `vendor_stock_staging` one row per SKU per warehouse. Crucially the
+  3-hourly `vendor-sync-stock-tick` is not stock-only in storage terms: `runStockOnly` calls the same
+  full `stageFeed()`, so a *stock refresh* re-snapshots the whole catalogue. That is ~18–20 snapshots/day
+  across both vendors. **381 runs' worth are retained; only the newest per vendor is ever read.**
+- why it accelerated on ~2026-07-27 (matches the reported inflection): the wheels feed only began staging
+  around 07-19 and reached full cadence 07-26/27. Daily staged rows stepped from **~41k/day**
+  (tires only, 07-13→07-17) to **~333k/day** — an 8× step, ≈1 GB/day.
+- fix (DONE): prune inside the pipeline — at the end of every run, delete staging rows for that vendor's
+  runs older than the newest N that hold rows. Considered and **rejected as YAGNI**: stopping
+  `runStockOnly` from staging `row_json`/`normalized` (the stock path only needs part_number + warehouse
+  + qoh). Retention alone bounds steady state to ~250 MB, so source-slimming buys no headroom while
+  changing what is stored and risking replay for stock-staged runs.
+- cleanup available now: `pnpm exec medusa exec ./src/scripts/vendor-sync-prune-staging.ts -- --confirm-host=<host> --vacuum-full`
+  (or `src/scripts/vendor-sync-prune-staging.sql` straight in psql, no deploy needed). Retains the newest
+  3 runs per vendor **that actually hold rows** plus every blocking-status run; measured to retain
+  84,309 / 5,346,954 feed rows and 225,087 / 13,951,835 stock rows — **~98.4% pruned**, projecting the
+  database to land near ~1 GB.
+- **two traps any future retention work must not re-hit** (both found the hard way here):
+  1. **Every index on these tables is PARTIAL — `WHERE (deleted_at IS NULL)`.** Postgres will not use a
+     partial index unless the predicate implies its WHERE clause, so `WHERE run_id = $1` alone plans as a
+     **Seq Scan of 11 GB**. Every query must carry `AND deleted_at IS NULL`. (Safe: the partial deleted_at
+     index holds exactly as many entries as each table has rows — nothing here is soft-deleted.)
+  2. **Never rank retention by recency alone.** When the feed is failing the newest runs staged nothing —
+     on 2026-08-11 both vendors failed with `no feed file matched pattern: wheelInvPriceData\.csv$`. A
+     plain "keep the newest 3" would have retained 3 empty runs and deleted every replayable row.
+- verify: after pruning, `pg_database_size` ≈ 1 GB, `vendor_feed_staging` under ~250 MB, and a
+  subsequent vendor-sync run still completes and re-stages normally.
+- adjacent, found while investigating (separate from the growth, do not conflate): the SFTP feed has been
+  missing since 2026-08-11 (`no feed file matched pattern` on both vendors), and one `awaiting_approval`
+  tires run has been parked since 2026-07-28 — a parked run blocks new runs for that vendor.
