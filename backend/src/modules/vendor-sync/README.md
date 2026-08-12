@@ -84,6 +84,24 @@ Each parsed row is normalized into a typed `NormalizedRecord` with consistent fi
 
 Normalized records are bulk-inserted into the `vendor_feed_staging` table, keyed to the run ID. Rows without an image URL are counted but still staged. Stock-by-warehouse data goes into `vendor_stock_staging`.
 
+**Retention (WB-129).** Both staging tables are scratch space: only the newest run per vendor is ever
+read. They used to be append-only, and because *every* run writes a complete feed snapshot — including
+each 3-hourly stock tick, since `runStockOnly` calls the same full `stageFeed()` — that grew the
+production database ~1 GB/day (17.6 GB of an 18 GB DB before it was caught). `pipeline/staging-retention.ts`
+now prunes at the end of `executeRun` and `runStockOnly`, keeping the newest `keepRuns` snapshots per
+vendor (`stagingRetention` in `medusa-config.js`, default 3, **default enabled**). Two rules anything
+touching these tables must follow:
+
+1. **Every query needs `deleted_at IS NULL`.** All indexes on both tables are PARTIAL
+   (`... WHERE deleted_at IS NULL`); without the predicate Postgres cannot use them and seq-scans the
+   whole table. Nothing here is soft-deleted, so the predicate loses no rows.
+2. **Rank retention over runs that HOLD ROWS, never by recency.** When the feed is failing, the newest
+   runs staged nothing — keeping "the newest N" would retain N empty runs and delete everything
+   replayable.
+
+Pruning never throws: a failure logs and the run's own outcome stands. It also runs after **failed**
+runs, because failed runs stage rows before they fail.
+
 ### Diff
 
 The diff compares staging rows against `vendor_product_current` (the last-known state). It classifies each part number as **new**, **changed** (content hash differs), or **discontinued** (present in current but absent from the feed).
