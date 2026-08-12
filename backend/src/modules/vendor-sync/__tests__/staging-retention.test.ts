@@ -1,4 +1,4 @@
-import { resolveRetention } from "../pipeline/staging-retention"
+import { pruneStagedRuns, resolveRetention } from "../pipeline/staging-retention"
 
 const run = (id: string, status = "completed") => ({ id, status })
 /** holdsRows fake: only ids in `withRows` hold staging rows. */
@@ -61,5 +61,88 @@ describe("resolveRetention", () => {
     const r = await resolveRetention({ runs, keep: 3, holdsRows: holds([]), maxProbes: 5 })
     expect(r.probes).toBe(5)
     expect(r.pruneIds).toEqual([])
+  })
+})
+
+/**
+ * knex fake: records every delete so we can assert the two invariants that make
+ * this safe at production scale — deletes are keyed by `run_id` (never by
+ * primary key), and every query carries `deleted_at IS NULL` so the PARTIAL
+ * indexes are usable instead of seq-scanning 11 GB.
+ */
+function fakeKnex(runRows: any[], rowsByRun: Record<string, boolean>) {
+  const calls: any[] = []
+  const knex: any = (table: string) => {
+    const state: any = { table, run_ids: null, col: null, deletedAtNull: false }
+    const b: any = {
+      whereIn: (col: string, ids: string[]) => {
+        state.col = col
+        state.run_ids = ids
+        return b
+      },
+      whereNull: (col: string) => {
+        if (col === "deleted_at") state.deletedAtNull = true
+        return b
+      },
+      del: async () => {
+        calls.push(state)
+        return state.run_ids.length
+      },
+    }
+    return b
+  }
+  knex.raw = async (sql: string, bindings?: any[]) => {
+    if (/FROM vendor_feed_run/i.test(sql)) return { rows: runRows }
+    // the existence probe must be index-usable
+    expect(sql).toMatch(/deleted_at IS NULL/i)
+    return { rows: rowsByRun[bindings![0]] ? [{ n: 1 }] : [] }
+  }
+  knex.calls = calls
+  return knex
+}
+
+const logger = { info: jest.fn(), warn: jest.fn() }
+
+describe("pruneStagedRuns", () => {
+  beforeEach(() => jest.clearAllMocks())
+
+  it("deletes by run_id, scoped to deleted_at IS NULL, for non-retained runs", async () => {
+    const runRows = [
+      { id: "r4", status: "completed" },
+      { id: "r3", status: "completed" },
+      { id: "r2", status: "completed" },
+      { id: "r1", status: "completed" },
+    ]
+    const knex = fakeKnex(runRows, { r4: true, r3: true, r2: true, r1: true })
+    const res = await pruneStagedRuns({ knex, logger }, "wheelpros-wheels", { keep: 2 })
+
+    expect(res.runs).toBe(2) // r2, r1
+    expect(knex.calls.length).toBeGreaterThan(0)
+    for (const c of knex.calls) {
+      expect(c.col).toBe("run_id")
+      expect(c.deletedAtNull).toBe(true)
+      expect(["vendor_feed_staging", "vendor_stock_staging"]).toContain(c.table)
+      // never the retained runs
+      expect(c.run_ids).not.toContain("r4")
+      expect(c.run_ids).not.toContain("r3")
+    }
+  })
+
+  it("does nothing when no retained run holds rows", async () => {
+    const runRows = [
+      { id: "r2", status: "failed" },
+      { id: "r1", status: "failed" },
+    ]
+    const knex = fakeKnex(runRows, {})
+    const res = await pruneStagedRuns({ knex, logger }, "wheelpros-tires", { keep: 3 })
+    expect(res.runs).toBe(0)
+    expect(knex.calls).toHaveLength(0)
+  })
+
+  it("does nothing when the vendor has no runs at all", async () => {
+    const knex = fakeKnex([], {})
+    const res = await pruneStagedRuns({ knex, logger }, "wheelpros-tires", { keep: 3 })
+    expect(res).toEqual({ runs: 0, feedRows: 0, stockRows: 0 })
+    expect(knex.calls).toHaveLength(0)
   })
 })

@@ -85,3 +85,70 @@ export async function resolveRetention(args: {
 
 /** True if the run is actively executing the pipeline. */
 export const isInFlight = (status: string) => IN_PROGRESS_STATUSES.includes(status)
+
+const STAGING_TABLES = ["vendor_stock_staging", "vendor_feed_staging"] as const
+
+/**
+ * run_ids per DELETE. Small on purpose: short transactions and a bounded WAL
+ * burst. Never delete by primary key — a `WHERE id IN (...)` over millions of
+ * ids blows the stack, which is the bug `utils/truncate-state.ts` exists to
+ * escape.
+ */
+const DEFAULT_CHUNK = 5
+
+/**
+ * Prune one vendor's historical staging rows.
+ *
+ * Both the probe and the deletes carry `deleted_at IS NULL`. Every index on
+ * these two tables is PARTIAL (`... WHERE (deleted_at IS NULL)`), and Postgres
+ * will not use a partial index unless the query predicate implies its WHERE
+ * clause — without it, `WHERE run_id = $1` plans as a Seq Scan of the whole
+ * 11 GB table, once per statement. The predicate loses nothing: the partial
+ * deleted_at index holds exactly as many entries as each table has rows, and
+ * nothing in this module soft-deletes staging (`truncate-state.ts` TRUNCATEs).
+ */
+export async function pruneStagedRuns(
+  deps: { knex: any; logger: { info: Function; warn: Function } },
+  vendorCode: string,
+  opts?: { keep?: number; chunk?: number }
+): Promise<{ runs: number; feedRows: number; stockRows: number }> {
+  const { knex, logger } = deps
+  const keep = opts?.keep ?? DEFAULT_KEEP_RUNS
+  const chunkSize = opts?.chunk ?? DEFAULT_CHUNK
+
+  const { rows: runs } = await knex.raw(
+    `SELECT id, status FROM vendor_feed_run WHERE vendor_code = ? ORDER BY started_at DESC`,
+    [vendorCode]
+  )
+  if (!runs?.length) return { runs: 0, feedRows: 0, stockRows: 0 }
+
+  const holdsRows = async (runId: string) => {
+    const { rows } = await knex.raw(
+      `SELECT 1 FROM vendor_feed_staging WHERE run_id = ? AND deleted_at IS NULL LIMIT 1`,
+      [runId]
+    )
+    return rows.length > 0
+  }
+
+  const plan = await resolveRetention({ runs, keep, holdsRows })
+  if (plan.pruneIds.length === 0) return { runs: 0, feedRows: 0, stockRows: 0 }
+
+  let feedRows = 0
+  let stockRows = 0
+  for (let i = 0; i < plan.pruneIds.length; i += chunkSize) {
+    const chunk = plan.pruneIds.slice(i, i + chunkSize)
+    for (const table of STAGING_TABLES) {
+      // Query builder, not raw: knex expands an array binding into one
+      // placeholder per element, so `WHERE run_id = ANY(?)` would not survive.
+      const n = await knex(table).whereIn("run_id", chunk).whereNull("deleted_at").del()
+      if (table === "vendor_feed_staging") feedRows += n
+      else stockRows += n
+    }
+  }
+
+  logger.info(
+    `[vendor-sync] [${vendorCode}] staging prune: ${plan.pruneIds.length} runs, ` +
+      `${feedRows} feed rows, ${stockRows} stock rows (kept ${plan.retainedWithRows.length})`
+  )
+  return { runs: plan.pruneIds.length, feedRows, stockRows }
+}
