@@ -245,6 +245,18 @@ const medusaConfig = {
           concurrency: parseInt(VENDOR_SYNC_IMAGE_CONCURRENCY ?? '24', 10),
           timeoutMs: parseInt(VENDOR_SYNC_IMAGE_TIMEOUT_MS ?? '10000', 10),
         },
+        // WB-129: vendor_feed_staging / vendor_stock_staging are append-only,
+        // and every run -- including each 3-hourly stock tick, since
+        // runStockOnly calls the full stageFeed() -- writes a complete feed
+        // snapshot. Unpruned that grew the production DB ~1 GB/day (17.6 GB of
+        // an 18 GB database). This keeps the newest keepRuns snapshots per
+        // vendor. NOTE the default is ENABLED, unlike imageCheck above: a
+        // silently-disabled image check is fail-safe, but a silently-disabled
+        // prune IS the bug, so a stale .medusa/server must not reintroduce it.
+        stagingRetention: {
+          enabled: process.env.VENDOR_SYNC_STAGING_PRUNE_ENABLED !== 'false',
+          keepRuns: parseInt(process.env.VENDOR_SYNC_STAGING_KEEP_RUNS ?? '3', 10),
+        },
         vendors: {
           'wheelpros-wheels': {
             enabled: VENDOR_WHEELPROS_WHEELS_ENABLED === 'true',

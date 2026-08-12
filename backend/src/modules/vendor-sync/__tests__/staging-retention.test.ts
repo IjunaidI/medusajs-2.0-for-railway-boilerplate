@@ -1,4 +1,8 @@
-import { pruneStagedRuns, resolveRetention } from "../pipeline/staging-retention"
+import {
+  pruneStagedRuns,
+  resolveRetention,
+  resolveStagingRetention,
+} from "../pipeline/staging-retention"
 
 const run = (id: string, status = "completed") => ({ id, status })
 /** holdsRows fake: only ids in `withRows` hold staging rows. */
@@ -144,5 +148,33 @@ describe("pruneStagedRuns", () => {
     const res = await pruneStagedRuns({ knex, logger }, "wheelpros-tires", { keep: 3 })
     expect(res).toEqual({ runs: 0, feedRows: 0, stockRows: 0 })
     expect(knex.calls).toHaveLength(0)
+  })
+})
+
+describe("resolveStagingRetention", () => {
+  const cfgLogger = { warn: jest.fn() }
+  beforeEach(() => jest.clearAllMocks())
+
+  it("defaults to ENABLED with keepRuns=3 when the options block is absent", () => {
+    // Deliberately the inverse of imageCheck: here the silently-disabled state
+    // IS the bug being fixed, so a stale .medusa/server must not reintroduce it.
+    expect(resolveStagingRetention(undefined, cfgLogger)).toEqual({ enabled: true, keepRuns: 3 })
+  })
+
+  it("honours an explicit disable", () => {
+    expect(resolveStagingRetention({ enabled: false }, cfgLogger).enabled).toBe(false)
+  })
+
+  it("falls back to the default on a malformed keepRuns, with a warning", () => {
+    expect(resolveStagingRetention({ keepRuns: NaN }, cfgLogger).keepRuns).toBe(3)
+    expect(cfgLogger.warn).toHaveBeenCalled()
+  })
+
+  it("falls back to the default on a keepRuns below 1", () => {
+    expect(resolveStagingRetention({ keepRuns: 0 }, cfgLogger).keepRuns).toBe(3)
+  })
+
+  it("accepts a valid keepRuns", () => {
+    expect(resolveStagingRetention({ keepRuns: 5 }, cfgLogger).keepRuns).toBe(5)
   })
 })

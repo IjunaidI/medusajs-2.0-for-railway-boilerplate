@@ -86,6 +86,35 @@ export async function resolveRetention(args: {
 /** True if the run is actively executing the pipeline. */
 export const isInFlight = (status: string) => IN_PROGRESS_STATUSES.includes(status)
 
+/**
+ * Resolve the module's `stagingRetention` options.
+ *
+ * Defaults to ENABLED — deliberately the inverse of `imageCheck`. For the image
+ * gate a silent disable is fail-safe, so it defaults off when unconfigured; here
+ * the silently-disabled state IS the bug being fixed, and a stale
+ * `.medusa/server` serving a pre-WB-129 `medusa-config.js` must not quietly
+ * reintroduce ~1 GB/day of growth.
+ *
+ * A malformed `keepRuns` falls back to the default with a warning rather than
+ * reaching the pruner as NaN.
+ */
+export function resolveStagingRetention(
+  options: { enabled?: boolean; keepRuns?: number } | undefined,
+  logger: { warn: Function }
+): { enabled: boolean; keepRuns: number } {
+  const enabled = options?.enabled !== false
+  const raw = options?.keepRuns
+  if (raw === undefined) return { enabled, keepRuns: DEFAULT_KEEP_RUNS }
+  const n = Number(raw)
+  if (!Number.isFinite(n) || n < 1) {
+    logger.warn(
+      `[vendor-sync] invalid stagingRetention.keepRuns (${raw}); falling back to ${DEFAULT_KEEP_RUNS}`
+    )
+    return { enabled, keepRuns: DEFAULT_KEEP_RUNS }
+  }
+  return { enabled, keepRuns: Math.floor(n) }
+}
+
 const STAGING_TABLES = ["vendor_stock_staging", "vendor_feed_staging"] as const
 
 /**
