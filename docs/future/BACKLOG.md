@@ -1485,3 +1485,28 @@
 - adjacent, found while investigating (separate from the growth, do not conflate): the SFTP feed has been
   missing since 2026-08-11 (`no feed file matched pattern` on both vendors), and one `awaiting_approval`
   tires run has been parked since 2026-07-28 — a parked run blocks new runs for that vendor.
+
+### WB-130 · Storefront build broken by floating `preview` dist-tags   [CRITICAL — fixed]
+- status: **done (code) 2026-08-12** on `fix/wb-130-storefront-preview-pins`
+- area: storefront/deps
+- evidence: Railway build failed at `pnpm install --frozen-lockfile --prefer-offline` with
+  `ERR_PNPM_FETCH_404 GET .../@medusajs/types/-/types-2.1.4-preview-20241227180154.tgz: Not Found`.
+- problem: five `@medusajs/*` packages in `storefront/package.json` were pinned to the **floating
+  `preview` dist-tag**, so the lockfile froze them to nightly builds dated **2024-12-27**
+  (`2.1.4-preview-20241227180154`, plus `@medusajs/ui@4.0.3-preview-...` and
+  `@medusajs/client-types@0.2.12-preview-20240505115807`). Medusa garbage-collects old preview
+  tarballs off npm, so `--frozen-lockfile` demanded `.tgz` files that no longer exist. **Nothing in
+  the repo changed to cause this** — the tarballs were deleted upstream, so the build was guaranteed
+  to fail on the next cache-cold install whenever that happened. It surfaced during the WB-129 deploy
+  only because that push triggered the rebuild.
+- fix: pin to real published releases — `@medusajs/js-sdk`/`@medusajs/types`/`@medusajs/ui-preset`
+  → `2.13.6` (matching the backend's Medusa line and the already-pinned `@medusajs/icons`),
+  `@medusajs/ui` → `4.0.3` (the clean stable counterpart of the exact preview build the lockfile was
+  already resolving, so component behaviour is unchanged; `@medusajs/ui` versions on its own 4.x
+  line, NOT with Medusa core). Dropped `@medusajs/client-types` entirely — it appeared in
+  `package.json` and nowhere else in the source.
+- verify: `pnpm install --frozen-lockfile --prefer-offline` exits 0, zero `preview` refs left in
+  `pnpm-lock.yaml`, `pnpm build:next` compiles the full route table, `pnpm test:unit` 992/133 green.
+- **⚠️ never reintroduce a bare `"preview"` (or `"latest"`) version in either app's `package.json`.**
+  It reads as "track the newest" but a lockfile freezes it to one nightly build that upstream will
+  later delete, turning a reproducible build into a time bomb with no repo-side change to blame.
