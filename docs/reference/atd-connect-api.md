@@ -227,32 +227,47 @@ every key is present on every product; ATD returns what it has.
 
 ---
 
-## 6. Images — the known weak spot
+## 6. Images — better than the PDF implies
 
-Three sizes, all opt-in via `options.images`:
+> **Corrected 2026-08-23 by live sandbox probe.** The PDF's samples show
+> `"images": {}` and its response table names the inner key `images`. **Both are
+> wrong in practice.** See section 20.
 
-| Size | Pixels |
-|---|---|
-| `thumbnail` | 50×50 |
-| `small` | 138×138 |
-| `large` | 250×250 |
+`productcatalog` returns **all three sizes unprompted** — no `options.images` block
+needed. Every product sampled had them (399/399 across wheels and tyres).
 
 ```jsonc
-"images": { "large": { "images": [ { "url": "https://…", "id": 1 } ] } }
+"images": {
+  "thumbnail": { "image": [ { "id": 1, "url": "https://images.atdonline.com/…" },
+                            { "id": 2, "url": "…" } ] },
+  "small":     { "image": [ … ] },
+  "large":     { "image": [ … ] }
+}
 ```
 
-Three problems to design around:
+> ⚠️ **The inner key is `image` (singular), not `images`.** The PDF's response table
+> says `images`. Code against `images.<size>.image[]`.
 
-1. **`productcatalog` sample responses show `"images": {}`** — empty. Images may need
-   the `/styles` call (which *does* return style-level images) or explicit options.
-2. **Largest is 250×250.** That is small for a PDP hero. WheelPros CDN images are
-   much larger. Expect a visual-quality mismatch between vendors.
-3. Images are **brand/style-level**, not per-SKU — so all finishes of a style may
-   share one image. Our WB-115 dead-image gate and per-finish imagery assume
-   per-variant URLs.
+There can be **more than one image per size** (`id: 1`, `id: 2`, …). Pick deliberately;
+do not assume index 0 is canonical.
 
-**⚠️ Our WB-115 image-reachability gate must run against ATD URLs too** — do not assume
-a different vendor's CDN is healthier.
+| Size | Documented | **Measured** |
+|---|---|---|
+| `thumbnail` | 50×50 | 50×50 (2.1 KB) |
+| `small` | 138×138 | 138×138 (9.9 KB) |
+| `large` | 250×250 | **250×250 (29 KB)** |
+
+**The 250×250 ceiling is real** — measured off the actual JPEG headers, not just the
+docs. That is small for a PDP hero next to WheelPros CDN art, and it is the one image
+concern that survives contact with the live API. Host is `images.atdonline.com`
+(Akamai), and URLs resolve.
+
+Images are **style-level, not per-SKU**, so every finish of a style may share one
+image — our per-finish PDP imagery (WB-059) assumes per-variant URLs.
+
+**⚠️ Our WB-115 image-reachability gate must still run against ATD URLs** — a first
+probe returned a transient connection failure that succeeded on retry, which is
+exactly the fail-open case that gate is built for (only 404/410 marks an image dead).
 
 ---
 
@@ -955,30 +970,148 @@ something like BW / WW / RWL / OWL rather than exposing 25 options.
 
 ## 19. Open questions for ATD
 
-Things the SDK does not answer that we will need before building:
+Things the SDK does not answer that we will need before building. **Five were settled
+by the 2026-08-23 sandbox probe (section 20); four remain open.**
 
-1. **What is our `locationnumber`?** (Bootstrap with an empty
-   `location-by-criteria` — but confirm which location is the shipping one.)
+**Still open — ask ATD:**
+
+1. **Is `msrp` / `retail` populated in PRODUCTION?** In sandbox they are `0.00` on
+   every product sampled. If that holds in production, **ATD gives us no sell price at
+   all** and every ATD product's retail price must be computed by us. This is the
+   single most consequential unknown. (See section 20.)
 2. **What is the `consumerdata` / `consumershipto` schema?** Documented everywhere as
    `{}`; it is the dropship ship-to-customer block and is undefined in v3.6.
-3. **Is `productcatalog` enabled for our account?** It is Appendix-only and may be
-   provisioned separately from the main Product Search service.
-4. **Can we get the Fitment SDK?** Gated, needs extra approval — and it would overlap
+3. **Can we get the Fitment SDK?** Gated, needs extra approval — and it would overlap
    or replace our wheel-size.com dependency.
-5. **Are `images` really empty on `productcatalog`?** If so, do we get imagery from
-   `styles`, and can we get anything larger than 250×250?
-6. **Rate limits / concurrency ceiling.** The PDF tells us to call concurrently but
+4. **Rate limits / concurrency ceiling.** The PDF tells us to call concurrently but
    never states a limit.
-7. **Sandbox data fidelity** — is the test environment's catalog representative, or a
-   small fixture set?
-8. **Are we set up for shipping thresholds?** (`thresholdmessage` on `preview-order`.)
-9. **`onhand` inventory** requires "prior coordination with ATD" — do we want it?
+
+**Also worth asking, lower stakes:**
+
+5. Is the sandbox brand list representative? Sandbox wheels are budget lines (Pacer,
+   Ultra, Cragar, Konig, Maxxim) while sandbox tyres are premium (Michelin,
+   Continental, BFGoodrich) — so is the wheel programme genuinely this narrow, or is
+   the test account brand-restricted?
+6. Are we set up for shipping thresholds? (`thresholdmessage` on `preview-order`.)
+7. `onhand` inventory requires "prior coordination with ATD" — do we want it?
+8. Is there any image source larger than 250×250?
+
+**Answered by the probe — no longer blocking:** our `locationnumber` (**1208146**),
+whether `productcatalog` is enabled for us (**yes**), whether images come back
+(**yes, always**), whether sandbox data is real (**yes, 34,101 products with live
+stock**), and the real `atdfinish` vocabulary.
+
+---
+
+## 20. Verified against the live sandbox (2026-08-23)
+
+Probed `testws.atdconnect.com` with the ATD-issued test credentials (in
+`backend/.env`, gitignored — `VENDOR_ATD_*`). Everything below is **measured, not read
+off the PDF.**
+
+### Account
+
+```
+locationnumber  1208146     METROPLEX WHEELS AND TIRES
+customernumber  519926      325 S BELT LINE RD, IRVING, TX 75060
+servicingdc     605         + 17 localplus DCs
+```
+
+`POST /location/location-by-criteria` with a body of `{}` returned exactly this one
+location — the bootstrap works as documented.
+
+### Sandbox is real data, not a fixture
+
+| Query | Products |
+|---|---|
+| Whole catalog | **34,101** |
+| `custom wheels` | ~4,200 |
+| `passenger tires` | ~13,000 |
+
+Stock is live, not zeroed: **45%** of sampled wheels and **60%** of sampled tyres had
+non-zero `local`/`localplus`/`nationwide`. `productgroup` filtering works, lowercase,
+exactly as documented.
+
+### ⚠️ The pricing gap — the biggest finding
+
+Measured across 200 `custom wheels` and 199 `passenger tires`:
+
+| Field | Custom wheels | Passenger tyres |
+|---|---|---|
+| `cost` | **200/200** | **199/199** |
+| `msrp` | **0/200** | **0/199** |
+| `retail` | **0/200** | **0/199** |
+| `map` | **0/200** | 76/199 (38%) |
+| `fet` | 0/200 | 0/199 |
+
+**ATD gives us wholesale cost and nothing else.** WheelPros supplies MSRP, which
+vendor-sync writes straight onto Medusa `prices.amount`. There is no equivalent field
+here — so **every ATD product needs a sell price we compute**, which makes
+[WB-024 (markup/MAP/margin pricing)](../future/BACKLOG.md) a hard prerequisite for the
+ATD adapter rather than the "remaining" nice-to-have it is today.
+
+Where `map` *is* present (38% of tyres) it is a **floor, not a price** — minimum
+advertised price. It constrains what we may display; it does not tell us what to
+charge. Treat it as a contractual lower bound on any computed price.
+
+> This is measured in **sandbox**. It is plausible that production populates `msrp`.
+> Confirm before designing the pricing rule — but plan for the pessimistic case,
+> because `cost` being populated with realistic values (e.g. `203.30`) suggests
+> pricing is not simply blanked in the test environment.
+
+### `atdfinish` — the real vocabulary differs from Appendix 2
+
+Observed across 200 wheels:
+
+```
+Black    Chrome    Grey/Anthracite    More Colors    Polished/Machined    Silver
+```
+
+The PDF's Appendix 2 lists 15 single-word values (`Anthracite`, `Polished`,
+`Machined Finished`, … separately). The live API returns **combined** buckets
+(`Grey/Anthracite`, `Polished/Machined`) and — not in the PDF at all — **`More
+Colors`**, which is a catch-all, not a finish. Any mapping into `normalizeFinish` must
+handle the slash-joined forms and decide what to do with `More Colors` (probably fall
+back to `mfgfinish`, which is always present and descriptive: *"Machined Face and Lip
+with Gloss Black Accents"*).
+
+### Formats — closer to ours than expected
+
+- **`size` is `17X7`** — uppercase `X`, no spaces. That is already our `18X9`
+  convention.
+- **`boltpattern1..3` are `5X110` / `5X115`** — uppercase, no spaces. The PDF's
+  `"4 x 112"` spaced form did not appear. Still normalise, but the input is cleaner
+  than documented. Confirmed multi-pattern: **55/200 had `boltpattern2`, 17/200 had
+  `boltpattern3`.**
+- `boltcircle` returns the literal string `"Multi"` for multi-pattern wheels.
+- `offset` is `+40` (signed, mm), `hubbore` `73` (mm), `loadrating` `1518` (lb).
+
+### Undocumented spec keys seen in the wild
+
+Not in the PDF's key tables:
+
+| Key | Example | Note |
+|---|---|---|
+| `capsboltpattern` | `[5X110, 5X115]` | **an ARRAY** — the only array-valued spec |
+| `capsfinish` | `B` | centre-cap finish code |
+| `splcode` | `XX.` | unexplained |
+| `offsetdescription` | `HPO` | high positive offset |
+
+### Spec coverage on wheels (of 200)
+
+Effectively complete for everything we index: `atdfinish` 200, `mfgfinish` 200,
+`size` 200, `wheeldiameter`/`wheelwidth` 200, `offset` 200, `boltpattern1` 200,
+`numberoflugholes` 200, `upc` 200, `backspacing` 200, `hubbore` 199, `loadrating` 199,
+`material` 199, `lugnuttype` 199, `staggeredflag` 52, `lipwidth` 5.
+
+**No `warranty`, no `construction`** — same gap the WheelPros feed has, so the PDP
+specs grid (WB-029) will keep hiding those rows for ATD products too.
 
 ---
 
 ## Extraction status
 
-**Complete.** Every section of the 102-page SDK has been read and the
+**Complete, and verified against the live sandbox (section 20).** Every section of the 102-page SDK has been read and the
 implementation-relevant content is captured above. Not summarised because we do not
 need it: the Rebates, Marketing and Returns (RMA) service chapters, the version
 history, and the verbatim long-form JSON sample payloads.

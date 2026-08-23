@@ -1516,7 +1516,9 @@
 ## G15 · Second vendor — ATD (American Tire Distributors) (2026-08-23)
 
 ### WB-131 · ATDConnect API integration — second vendor-sync adapter   [research done]
-- status: **research done 2026-08-23** — API fully analysed, reference doc written. No code yet.
+- status: **research done + sandbox VERIFIED 2026-08-23** — API fully analysed, reference doc written, live test credentials probed end-to-end. No code yet.
+- credentials: ATD issued sandbox access 2026-08-13 (NDA signed). In `backend/.env` as `VENDOR_ATD_*` (gitignored). **`locationnumber` = `1208146`** (METROPLEX WHEELS AND TIRES, Irving TX; customer `519926`, servicing DC `605` + 17 localplus DCs) — it was in the Aug 10 thread, not the credentials mail. Verified working against `testws.atdconnect.com`.
+- sandbox is REAL data: **34,101 products** (~4,200 `custom wheels`, ~13,000 `passenger tires`), live stock (45% of sampled wheels / 60% of tyres in stock), images on 100% of sampled products.
 - area: backend/vendor-sync (new adapter), backend/medusa-config.js
 - reference: [`docs/reference/atd-connect-api.md`](../reference/atd-connect-api.md) — distilled from
   the 102-page *ATDConnect STS REST API Technical Guide v3.6* (doc control 3.6.1, 2026-04-10).
@@ -1537,19 +1539,38 @@
   bolt-circle chart is exactly the `{count}x{pcd_mm}` vocabulary `canonicalBoltPatterns()` already
   emits. Prices are dollars as JSON numbers — matches the dollars-in-Medusa convention.
 - known friction, in rough order of risk:
+  0. **⚠️ NEW, and the biggest one: ATD gives us NO SELL PRICE.** Measured across 200 `custom
+     wheels` + 199 `passenger tires`: `cost` is populated 100% of the time, but **`msrp` and
+     `retail` are `0.00` on every single product**, and `map` appears on 38% of tyres and **0% of
+     wheels**. WheelPros supplies MSRP, which vendor-sync writes straight onto Medusa
+     `prices.amount`; there is no ATD equivalent. So **every ATD product needs a retail price we
+     compute**, which promotes **WB-024 (markup/MAP/margin pricing) from "remaining nice-to-have"
+     to a hard PREREQUISITE** for this adapter. Where `map` exists it is a contractual FLOOR, not
+     a price. Measured in sandbox - confirm against production before designing the rule, but plan
+     for the pessimistic case (`cost` carries realistic values like `203.30`, so pricing is not
+     simply blanked in test).
   1. **`consumerdata` / `consumershipto` is undocumented** — every table and sample shows `{}`. That
      is the dropship ship-to-customer block. Must ask ATD before designing fulfilment.
-  2. **Images may be unusable.** `productcatalog` samples return `"images": {}`, and the largest
-     size offered anywhere is **250x250** — small for a PDP hero next to WheelPros CDN art. Images
-     are style-level, not per-SKU, so all finishes of a style may share one. WB-115's reachability
-     gate must run against ATD URLs too.
-  3. **Finish vocabulary gap** — nine of ATD's fifteen finishes (Blue, Gold, Green, Opal, Orange,
-     Red, Two-Tone White, Galvanized, Anthracite) have no bucket in our three-way `normalizeFinish`.
-     Extending it is a WB-030 lockstep change (backend + storefront + shared golden fixture).
-  4. `boltpattern1..4` — up to **four** patterns per wheel, in mixed mm/inch formats with spaces
-     (`"4 x 112"`, `"5x4.50"`). All four must go through `canonicalBoltPatterns` on ingest.
-  5. `locationnumber` is required on nearly every call and scopes visibility, cost AND inventory.
-     Bootstrap it with an empty-criteria `location-by-criteria`.
+  2. ~~Images may be unusable~~ **DISPROVEN by the probe.** `productcatalog` returns all three
+     sizes **unprompted** on 100% of sampled products and the URLs resolve. Two real caveats
+     survive: the inner key is **`image` (singular)**, not `images` as the PDF's table says, and
+     **250x250 is genuinely the ceiling** (measured off the JPEG headers) — small for a PDP hero
+     next to WheelPros art. Images are style-level, not per-SKU. WB-115's gate still applies (a
+     first probe hit a transient connection failure that succeeded on retry — exactly its
+     fail-open case).
+  3. **Finish vocabulary gap — and the live vocabulary is not the documented one.** Appendix 2
+     lists 15 single-word values; the API actually returned six **combined** buckets across 200
+     wheels: `Black`, `Chrome`, `Grey/Anthracite`, `More Colors`, `Polished/Machined`, `Silver`.
+     `More Colors` is a catch-all, not a finish — probably fall back to `mfgfinish`, which is
+     always present and descriptive ("Machined Face and Lip with Gloss Black Accents"). Mapping
+     any of this into our three-way `normalizeFinish` is a WB-030 lockstep change.
+  4. `boltpattern1..4` — multi-pattern confirmed live (55/200 had `boltpattern2`, 17/200 had
+     `boltpattern3`). **Formats are cleaner than documented**: `5X110` uppercase-no-spaces, not the
+     PDF's `"4 x 112"`. `size` arrives as `17X7` — already our `18X9` convention. Still normalise
+     through `canonicalBoltPatterns`, but the input is tidier than feared.
+  5. ~~`locationnumber` unknown~~ **RESOLVED: `1208146`.**
+  6. Undocumented spec keys seen in the wild: `capsboltpattern` (**an ARRAY** — the only
+     array-valued spec), `capsfinish`, `splcode`, `offsetdescription`.
 - nice-to-haves the API unlocks later: `breakdownqty` (per-delivery-date quantities — a real
   delivery promise, not a static lead time), `cut-off-times` ("order within X for delivery Y"),
   `shipping-methods` (actual freight cost per DC), `value-buys` (vendor-curated deals row), and the
@@ -1558,5 +1579,6 @@
 - do NOT use `product-by-keyword` for storefront search: it matches on any 2 of N words and silently
   drops the rest — ATD's own example searching `"20555* Falken"` returns a Michelin first. Our search
   stays Meilisearch over our own index (WB-126).
-- blocked on client/ATD: see "Open questions for ATD" (section 19) in the reference doc — 9 items,
-  starting with our location number and the `consumerdata` schema.
+- blocked on client/ATD: **4 open items** (was 9 — the probe settled five). In order: (1) is `msrp`/
+  `retail` populated in PRODUCTION, (2) the `consumerdata` schema, (3) Fitment SDK access, (4) rate
+  limits. See section 19 of the reference doc.
