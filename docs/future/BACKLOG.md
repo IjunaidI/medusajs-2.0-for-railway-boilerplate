@@ -49,6 +49,8 @@
 
 - **G14 · Client video reports** `[M]` — three reports from client videos against the live site 2026-07-30, each reproduced and root-caused before planning: **WB-124** "In stock only" over-promises because `in_stock` is a product-level OR across variants (a tyre with 2 of 62 sizes buyable still passes the filter) — fixed by carrying the intent into the PDP and filtering VARIANTS there, reusing WB-060's fitment machinery so it composes with `?fit=1` and needs no re-index; **WB-125** the wishlist is fiction (the button only toasts; no page, route or backend exists for anyone, not just guests) — a localStorage guest wishlist mirroring `SingleVehicleGarage`; **WB-126** search cannot reach tyres (every submit routes to the wheel-scoped `/store`, so Falken's 65 tyre products are unfindable). Follow-up **WB-127** (wishlist account sync). → WB-124…WB-127
 
+- **G15 · Second vendor — ATD (American Tire Distributors)** `[XL · research done]` — the client is adding a second distributor. Unlike WheelPros (CSV over SFTP), ATD ships a REST/JSON API (**ATDConnect SDK v3.6**, 102 pages), so the existing `fetch -> stage -> diff -> apply` pipeline is reusable and only the FETCH stage is new. **API fully analysed 2026-08-23; the distilled implementation reference is [reference/atd-connect-api.md](../reference/atd-connect-api.md) — use it instead of reopening the PDF.** Backbone is one paginated call (`POST /product/productcatalog`, ~74 pages x 500 for a whole location) returning specs + pricing + inventory together. Good news: `atdfinish` is a closed 15-value enum and the bolt-circle vocabulary already matches `canonicalBoltPatterns()`. Friction, in risk order: the dropship `consumerdata` block is **undocumented** (`{}` everywhere), images may be unusable (max 250x250, style-level, often absent), nine ATD finishes have no bucket in our three-way `normalizeFinish` (a WB-030 lockstep change), and `boltpattern1..4` arrive in mixed mm/inch formats. Blocked on 9 answers from ATD/client — see section 19 of the reference doc. → WB-131
+
 ---
 
 ## Blockers
@@ -1510,3 +1512,51 @@
 - **⚠️ never reintroduce a bare `"preview"` (or `"latest"`) version in either app's `package.json`.**
   It reads as "track the newest" but a lockfile freezes it to one nightly build that upstream will
   later delete, turning a reproducible build into a time bomb with no repo-side change to blame.
+
+## G15 · Second vendor — ATD (American Tire Distributors) (2026-08-23)
+
+### WB-131 · ATDConnect API integration — second vendor-sync adapter   [research done]
+- status: **research done 2026-08-23** — API fully analysed, reference doc written. No code yet.
+- area: backend/vendor-sync (new adapter), backend/medusa-config.js
+- reference: [`docs/reference/atd-connect-api.md`](../reference/atd-connect-api.md) — distilled from
+  the 102-page *ATDConnect STS REST API Technical Guide v3.6* (doc control 3.6.1, 2026-04-10).
+  **Read that instead of reopening the PDF.**
+- shape: same `fetch -> stage -> diff -> apply` pipeline as `wheelpros-*`; only the FETCH stage
+  differs (REST/JSON instead of CSV over SFTP). Backbone call is
+  `POST /rs/3_6/product/productcatalog` — one paginated endpoint returning specs + pricing +
+  inventory, `pagesize` max 1000, `page`/`totalpages` in the response. ATD's own worked example is
+  74 pages at pagesize 500 (~37k products) for a whole location, so a full sync is ~74 requests —
+  comfortably inside the existing 12-hourly cron.
+- auth: HTTP Basic (`username:password`) **plus** a separate `clientId` header. Three secrets.
+  Sandbox `testws.atdconnect.com`, production `ws.atdconnect.com`. **Production credentials are
+  released only after joint testing and mutual sign-off with ATD** — budget for a sandbox phase.
+- keys: `atdproductnumber` is the only globally-unique product id — use it as the vendor SKU.
+  `mfgproductnumber` is NOT unique across brands. `discontinued` / `replaced` are booleans on every
+  product and feed straight into our existing discontinue path.
+- fits our model well: `atdfinish` is a **closed 15-value enum** (vs WheelPros free text), and the
+  bolt-circle chart is exactly the `{count}x{pcd_mm}` vocabulary `canonicalBoltPatterns()` already
+  emits. Prices are dollars as JSON numbers — matches the dollars-in-Medusa convention.
+- known friction, in rough order of risk:
+  1. **`consumerdata` / `consumershipto` is undocumented** — every table and sample shows `{}`. That
+     is the dropship ship-to-customer block. Must ask ATD before designing fulfilment.
+  2. **Images may be unusable.** `productcatalog` samples return `"images": {}`, and the largest
+     size offered anywhere is **250x250** — small for a PDP hero next to WheelPros CDN art. Images
+     are style-level, not per-SKU, so all finishes of a style may share one. WB-115's reachability
+     gate must run against ATD URLs too.
+  3. **Finish vocabulary gap** — nine of ATD's fifteen finishes (Blue, Gold, Green, Opal, Orange,
+     Red, Two-Tone White, Galvanized, Anthracite) have no bucket in our three-way `normalizeFinish`.
+     Extending it is a WB-030 lockstep change (backend + storefront + shared golden fixture).
+  4. `boltpattern1..4` — up to **four** patterns per wheel, in mixed mm/inch formats with spaces
+     (`"4 x 112"`, `"5x4.50"`). All four must go through `canonicalBoltPatterns` on ingest.
+  5. `locationnumber` is required on nearly every call and scopes visibility, cost AND inventory.
+     Bootstrap it with an empty-criteria `location-by-criteria`.
+- nice-to-haves the API unlocks later: `breakdownqty` (per-delivery-date quantities — a real
+  delivery promise, not a static lead time), `cut-off-times` ("order within X for delivery Y"),
+  `shipping-methods` (actual freight cost per DC), `value-buys` (vendor-curated deals row), and the
+  **gated Fitment service** (VIN / licence-plate / YMMT lookup + `product-by-fitment`) which
+  overlaps what we pay wheel-size.com for — worth requesting access early if we want it.
+- do NOT use `product-by-keyword` for storefront search: it matches on any 2 of N words and silently
+  drops the rest — ATD's own example searching `"20555* Falken"` returns a Michelin first. Our search
+  stays Meilisearch over our own index (WB-126).
+- blocked on client/ATD: see "Open questions for ATD" (section 19) in the reference doc — 9 items,
+  starting with our location number and the `consumerdata` schema.
