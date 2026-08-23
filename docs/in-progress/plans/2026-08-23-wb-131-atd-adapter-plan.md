@@ -1913,7 +1913,7 @@ Expected: 10 rows, all with `price > 0`.
 Append to the "Secondary questions" section of `docs/reference/atd-questions-for-vendor.md`:
 
 ```markdown
-### 12. Is `nationwide` inclusive of `local` and `localplus`?
+### 11. Is `nationwide` inclusive of `local` and `localplus`?
 
 `availability` returns `local`, `localplus` and `nationwide`. The guide
 describes `nationwide` as "quantity of product at all distribution centers

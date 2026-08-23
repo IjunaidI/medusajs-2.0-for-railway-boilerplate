@@ -156,7 +156,37 @@ thresholds.
 
 **Question:** is our account configured for these, and if so what are the thresholds?
 
-### 11. Path to production
+### 11. Is `nationwide` inclusive of `local` and `localplus`?
+
+`availability` returns `local`, `localplus` and `nationwide`. The guide
+describes `nationwide` as "quantity of product at all distribution centers
+nationwide", which reads as including the local and local-plus DCs — but we
+found data that contradicts that reading.
+
+Across 399 sampled products in the test environment, 90 carried local or
+local-plus stock, and **18 of those reported a `nationwide` figure lower than
+`local + localplus`**:
+
+| `atdproductnumber` | `local` | `localplus` | `nationwide` |
+|---|---|---|---|
+| `A101220` | 0 | 75 | 25 |
+| `A101219` | 0 | 28 | 24 |
+| `A108803` | 0 | 54 | 17 |
+| `A176337` | 0 | 2 | **0** |
+
+**Questions:**
+- What is the precise relationship between the three figures? Does
+  `nationwide` exclude the local-plus DCs rather than include them?
+- For `A176337`, which reports `localplus: 2` but `nationwide: 0` — are those
+  2 units orderable?
+- Given `local: 3`, `localplus: 8`, `nationwide: 99`, what is the total
+  quantity we can actually sell: 99, or 110?
+
+**Why it matters:** we are currently taking the most conservative reading
+that is consistent with the data, which means we may be under-advertising
+available stock. A definitive answer would let us list more inventory.
+
+### 12. Path to production
 
 **Question:** what is the process and expected timeline to move from test to production
 credentials? What testing would you like to see from us, and is there a specific
