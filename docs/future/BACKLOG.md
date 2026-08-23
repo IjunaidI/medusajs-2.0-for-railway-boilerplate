@@ -1581,4 +1581,6 @@
   stays Meilisearch over our own index (WB-126).
 - blocked on client/ATD: **4 open items** (was 9 — the probe settled five). In order: (1) is `msrp`/
   `retail` populated in PRODUCTION, (2) the `consumerdata` schema, (3) Fitment SDK access, (4) rate
-  limits. See section 19 of the reference doc.
+  limits. **Send-ready question list for ATD: [reference/atd-questions-for-vendor.md](../reference/atd-questions-for-vendor.md)**
+  (11 questions — 5 blocking, 6 secondary — each with the measured evidence behind it, plus a
+  question about the path to production credentials). Internal detail: section 19 of the reference doc.

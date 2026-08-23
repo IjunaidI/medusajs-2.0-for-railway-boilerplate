@@ -973,6 +973,10 @@ something like BW / WW / RWL / OWL rather than exposing 25 options.
 Things the SDK does not answer that we will need before building. **Five were settled
 by the 2026-08-23 sandbox probe (section 20); four remain open.**
 
+> 📧 **Send-ready version for ATD:** [atd-questions-for-vendor.md](atd-questions-for-vendor.md)
+> — the same questions written for an external audience, with our account identifiers
+> and the measured evidence behind each one. Keep the two in sync when an answer lands.
+
 **Still open — ask ATD:**
 
 1. **Is `msrp` / `retail` populated in PRODUCTION?** In sandbox they are `0.00` on
