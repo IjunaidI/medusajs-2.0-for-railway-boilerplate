@@ -200,26 +200,24 @@ cd backend && pnpm vendor-sync:apply <run-id-from-phase-4>
 record before doing anything else.
 
 **Rollback** — ATD products are identifiable because `vendor_code` is written into
-variant metadata:
+**product** metadata (verified 2026-08-24 on a real apply; it is NOT on the variant,
+which is where an earlier draft of this runbook wrongly looked):
 
 ```sql
 -- Count first. NEVER delete without looking.
-select count(distinct p.id)
-from product p
-join product_variant v on v.product_id = p.id
-where v.metadata->>'vendor_code' = 'atd-wheels';
+select count(*) from product
+where deleted_at is null and metadata->>'vendor_code' = 'atd-wheels';
 ```
 
 Then unpublish rather than delete (reversible, and it evicts them from search):
 
 ```sql
 update product set status = 'draft'
-where id in (
-  select distinct p.id from product p
-  join product_variant v on v.product_id = p.id
-  where v.metadata->>'vendor_code' = 'atd-wheels'
-);
+where deleted_at is null and metadata->>'vendor_code' = 'atd-wheels';
 ```
+
+Handy alternative: `npx medusa exec ./src/scripts/atd-catalog-delta.ts` prints the
+product / variant / stock-location counts in one line.
 
 Follow with a Meilisearch reconcile (Phase 7) so the index drops them.
 
