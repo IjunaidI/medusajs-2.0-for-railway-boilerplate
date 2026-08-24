@@ -1526,6 +1526,7 @@
   points at the PRODUCTION database, and a dry run writes ~1,500 rows to `vendor_feed_staging` plus
   a run record — the append-only tables WB-129 measured at 17.6 GB. Needs a target decision first.
   Plan + measurements: [`plans/2026-08-23-wb-131-atd-adapter-plan.md`](../in-progress/plans/2026-08-23-wb-131-atd-adapter-plan.md).
+- **production test: [`reference/atd-production-test-runbook.md`](../reference/atd-production-test-runbook.md)** — 10 phases with a check and a rollback each. Phases 1—4 write nothing to the Medusa catalog and are safe to run now; **Phase 5 (apply) is gated on a markup decision**, because products are created PUBLISHED and ATD supplies no MSRP/MAP for wheels — whatever `VENDOR_ATD_MARKUP` says is what customers can buy at.
 - prior status: **research done + sandbox VERIFIED 2026-08-23** — API fully analysed, reference doc written, live test credentials probed end-to-end. No code yet.
 - credentials: ATD issued sandbox access 2026-08-13 (NDA signed). In `backend/.env` as `VENDOR_ATD_*` (gitignored). **`locationnumber` = `1208146`** (METROPLEX WHEELS AND TIRES, Irving TX; customer `519926`, servicing DC `605` + 17 localplus DCs) — it was in the Aug 10 thread, not the credentials mail. Verified working against `testws.atdconnect.com`.
 - sandbox is REAL data: **34,101 products** (~4,200 `custom wheels`, ~13,000 `passenger tires`), live stock (45% of sampled wheels / 60% of tyres in stock), images on 100% of sampled products.
