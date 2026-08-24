@@ -120,12 +120,20 @@ a hard floor on how fresh our inventory can be.
 
 ### 6. Brand entitlement — test vs production
 
-In the test environment the wheel brands available to us are Pacer, Ultra, Cragar,
-Konig, Maxxim, Gear Off Road and Black Rock. The tire brands are considerably broader
-(Michelin, Continental, BFGoodrich, Uniroyal, Hercules, Vogue).
+Pulling the first 1,499 `custom wheels` in the test environment returns 20 brands:
+Advanti Racing, Black Rock, Boyd Coddington, Bravado, Cragar, Dropstars Trail Series,
+Edge Off Road, Focal, Gear Off Road, Konig, Mamba, Maxxim, Mickey Thompson, Motiv,
+Motiv Off Road, OE Performance, Pacer, Platinum, TIS and Ultra. Tire brands include
+Michelin, Continental, BFGoodrich, Uniroyal, Hercules and Vogue.
 
-**Question:** is the test account brand-restricted, or does this reflect our actual
-entitlement? Which wheel brands would be available to customer `519926` in production?
+**Questions:**
+- Is the test account brand-restricted, or does this reflect our actual entitlement?
+- What is the full list of wheel brands available to customer `519926` in production?
+- Are there brands we are eligible for but not currently enabled on?
+
+**Why it matters:** we size merchandising and landing pages around the brands we can
+actually list, so knowing the production set up front avoids building for a catalog
+that turns out different.
 
 ### 7. Higher-resolution images
 
