@@ -6,6 +6,7 @@ import VendorStockStaging from "./models/vendor-stock-staging"
 import VendorProductCurrent from "./models/vendor-product-current"
 import VendorImageCheck from "./models/vendor-image-check"
 import { resolveAdapter } from "./adapters/registry"
+import { adapterDepsFor, isApiVendor } from "./adapters/resolve-deps"
 import { fetchFeed } from "./pipeline/fetch"
 import { stageFeed, StageImageCheckOptions } from "./pipeline/stage"
 import {
@@ -122,6 +123,19 @@ export interface VendorSyncModuleOptions {
        * block for why wheels and tires need different thresholds.
        */
       maxDeadRatio?: number
+      /**
+       * WB-131 -- API-backed vendors (ATD). The presence of `baseUrl` is what
+       * marks a vendor as API-backed; see adapters/resolve-deps.ts.
+       */
+      baseUrl?: string
+      username?: string
+      password?: string
+      clientId?: string
+      locationNumber?: string
+      pageSize?: number
+      maxPages?: number
+      productGroups?: string[]
+      pricing?: { markupMultiplier: number; roundTo?: number }
     }
   >
 }
@@ -355,15 +369,25 @@ class VendorSyncService extends MedusaService({
         ? { name: lastForDelta.source_filename, modifyTime: Number(lastForDelta.source_modify_time ?? 0) }
         : null
 
-      const feed = await resolveFeed(
-        { feedPath: vendorOpts.feedPath, sftp: vendorOpts.sftp },
-        lastSeen,
-        { allowSample, vendorCode }
-      )
+      // WB-131 -- an API-backed vendor has no feed FILE to resolve. Running
+      // resolveFeed for one is not merely pointless: it finds nothing, falls
+      // through to the BUNDLED SAMPLE FEED, and a wheels CSV that has nothing
+      // to do with ATD ends up one allowSample flag away from being staged
+      // under ATD's vendor code.
+      const apiVendor = isApiVendor(vendorOpts)
+
+      const feed: any = apiVendor
+        ? { kind: "api" }
+        : await resolveFeed(
+            { feedPath: vendorOpts.feedPath, sftp: vendorOpts.sftp },
+            lastSeen,
+            { allowSample, vendorCode }
+          )
 
       const usingSample =
-        feed.kind === "default" ||
-        (feed.kind === "file" && isSampleFeedPath(feed.csvPath))
+        !apiVendor &&
+        (feed.kind === "default" ||
+          (feed.kind === "file" && isSampleFeedPath(feed.csvPath)))
       if (usingSample) {
         // Reached only when allowSample === true (the guard throws otherwise).
         this.logger_.warn(
@@ -400,10 +424,7 @@ class VendorSyncService extends MedusaService({
         return
       }
 
-      const adapter = resolveAdapter(
-        vendorCode,
-        feed.kind === "file" ? { csvPath: feed.csvPath } : undefined
-      )
+      const adapter = resolveAdapter(vendorCode, adapterDepsFor(vendorOpts, feed))
 
       if (feed.kind === "file" && feed.modifyTime != null) {
         await (this as any).updateVendorFeedRuns({ id: runId, source_modify_time: String(feed.modifyTime) })
@@ -682,7 +703,12 @@ class VendorSyncService extends MedusaService({
       const lastSeen = lastStock?.source_filename
         ? { name: lastStock.source_filename, modifyTime: Number(lastStock.source_modify_time ?? 0) }
         : null
-      const feed = await resolveFeed(
+      // WB-131 -- same reasoning as the full-run path: an API vendor has no
+      // feed file, and resolving one would fall through to the bundled sample.
+      const apiVendor = isApiVendor(vendorOpts)
+      const feed: any = apiVendor
+        ? { kind: "api" }
+        : await resolveFeed(
         { feedPath: vendorOpts.feedPath, sftp: vendorOpts.sftp },
         lastSeen,
         { allowSample: this.options_.allowSampleFeed ?? false, vendorCode }
@@ -710,7 +736,7 @@ class VendorSyncService extends MedusaService({
         })
         return { runId }
       }
-      const adapter = resolveAdapter(vendorCode, feed.kind === "file" ? { csvPath: feed.csvPath } : undefined)
+      const adapter = resolveAdapter(vendorCode, adapterDepsFor(vendorOpts, feed))
       const descriptor = await fetchFeed(adapter)
       await (this as any).updateVendorFeedRuns({
         id: runId,

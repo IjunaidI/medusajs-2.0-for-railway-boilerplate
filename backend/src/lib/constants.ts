@@ -161,6 +161,29 @@ export const VENDOR_SYNC_IMAGE_CONCURRENCY = process.env.VENDOR_SYNC_IMAGE_CONCU
 /** WB-115 premerge: per-request timeout (ms) for one image-reachability HEAD probe. Default 10000. */
 export const VENDOR_SYNC_IMAGE_TIMEOUT_MS = process.env.VENDOR_SYNC_IMAGE_TIMEOUT_MS
 
+/**
+ * WB-131 -- ATD (American Tire Distributors), the second vendor.
+ *
+ * Unlike WheelPros these are API credentials, not a feed path: THREE
+ * secrets, because `clientId` is sent as its own header and is separate
+ * from the password. `locationNumber` scopes product visibility, cost AND
+ * inventory, so it is effectively a fourth required value.
+ *
+ * `VENDOR_ATD_MARKUP` is load-bearing: ATD supplies wholesale cost only
+ * (msrp/retail are 0.00 on every product) and pipeline/stage.ts drops any
+ * row priced <= 0, so without a markup the ATD catalog imports as nothing.
+ */
+export const VENDOR_ATD_ENABLED = process.env.VENDOR_ATD_ENABLED
+export const VENDOR_ATD_TIRES_ENABLED = process.env.VENDOR_ATD_TIRES_ENABLED
+export const VENDOR_ATD_BASE_URL = process.env.VENDOR_ATD_BASE_URL
+export const VENDOR_ATD_USERNAME = process.env.VENDOR_ATD_USERNAME
+export const VENDOR_ATD_PASSWORD = process.env.VENDOR_ATD_PASSWORD
+export const VENDOR_ATD_CLIENT_ID = process.env.VENDOR_ATD_CLIENT_ID
+export const VENDOR_ATD_LOCATION_NUMBER = process.env.VENDOR_ATD_LOCATION_NUMBER
+export const VENDOR_ATD_MARKUP = process.env.VENDOR_ATD_MARKUP
+export const VENDOR_ATD_PAGE_SIZE = process.env.VENDOR_ATD_PAGE_SIZE
+export const VENDOR_ATD_MAX_PAGES = process.env.VENDOR_ATD_MAX_PAGES
+
 export const VENDOR_WHEELPROS_WHEELS_ENABLED = process.env.VENDOR_WHEELPROS_WHEELS_ENABLED
 export const VENDOR_WHEELPROS_WHEEL_FEED_PATH = process.env.VENDOR_WHEELPROS_WHEEL_FEED_PATH
 export const VENDOR_WHEELPROS_TIRES_ENABLED = process.env.VENDOR_WHEELPROS_TIRES_ENABLED
