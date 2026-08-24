@@ -53,6 +53,16 @@ import {
   VENDOR_SYNC_IMAGE_TTL_DAYS,
   VENDOR_SYNC_IMAGE_CONCURRENCY,
   VENDOR_SYNC_IMAGE_TIMEOUT_MS,
+  VENDOR_ATD_ENABLED,
+  VENDOR_ATD_TIRES_ENABLED,
+  VENDOR_ATD_BASE_URL,
+  VENDOR_ATD_USERNAME,
+  VENDOR_ATD_PASSWORD,
+  VENDOR_ATD_CLIENT_ID,
+  VENDOR_ATD_LOCATION_NUMBER,
+  VENDOR_ATD_MARKUP,
+  VENDOR_ATD_PAGE_SIZE,
+  VENDOR_ATD_MAX_PAGES,
   WHEEL_SIZE_API_KEY,
   WHEEL_SIZE_BASE_URL,
   WHEEL_SIZE_REGION,
@@ -215,7 +225,8 @@ const medusaConfig = {
         ],
       },
     }] : []),
-    ...((VENDOR_WHEELPROS_WHEELS_ENABLED === 'true' || VENDOR_WHEELPROS_TIRES_ENABLED === 'true') ? [{
+    ...((VENDOR_WHEELPROS_WHEELS_ENABLED === 'true' || VENDOR_WHEELPROS_TIRES_ENABLED === 'true'
+      || VENDOR_ATD_ENABLED === 'true' || VENDOR_ATD_TIRES_ENABLED === 'true') ? [{
       resolve: './src/modules/vendor-sync',
       options: {
         discontinueThreshold: parseFloat(VENDOR_SYNC_DISCONTINUE_THRESHOLD ?? '0.05'),
@@ -258,6 +269,46 @@ const medusaConfig = {
           keepRuns: parseInt(process.env.VENDOR_SYNC_STAGING_KEEP_RUNS ?? '3', 10),
         },
         vendors: {
+          // WB-131 -- ATD (American Tire Distributors). A REST API rather
+          // than SFTP+CSV, so `feedPath`/`sftp` have no meaning here; the
+          // adapter pages product/productcatalog and writes NDJSON instead.
+          //
+          // Both entries share ONE set of credentials and one location --
+          // they are two adapters over the same account because ATD refuses
+          // to mix wheel and tire product groups in a single search.
+          //
+          // maxDeadRatio is intentionally NOT set: the WB-115 image gate
+          // falls back to its global default, and the first sandbox pull
+          // measured only 26 of 1,499 wheels (1.7%) imageless, far under any
+          // threshold. Revisit if a real run says otherwise.
+          'atd-wheels': {
+            enabled: VENDOR_ATD_ENABLED === 'true',
+            baseUrl: VENDOR_ATD_BASE_URL,
+            username: VENDOR_ATD_USERNAME,
+            password: VENDOR_ATD_PASSWORD,
+            clientId: VENDOR_ATD_CLIENT_ID,
+            locationNumber: VENDOR_ATD_LOCATION_NUMBER,
+            pageSize: parseInt(VENDOR_ATD_PAGE_SIZE ?? '500', 10),
+            maxPages: VENDOR_ATD_MAX_PAGES ? parseInt(VENDOR_ATD_MAX_PAGES, 10) : undefined,
+            // ATD ships wholesale cost ONLY -- msrp and retail are 0.00 on
+            // every product -- and pipeline/stage.ts drops any row priced
+            // <= 0. So this markup is what makes the ATD catalog importable
+            // at all. A malformed value is caught in pricing.ts, which falls
+            // back to its default rather than producing 0 and silently
+            // emptying the catalog.
+            pricing: { markupMultiplier: parseFloat(VENDOR_ATD_MARKUP ?? '1.4') },
+          },
+          'atd-tires': {
+            enabled: VENDOR_ATD_TIRES_ENABLED === 'true',
+            baseUrl: VENDOR_ATD_BASE_URL,
+            username: VENDOR_ATD_USERNAME,
+            password: VENDOR_ATD_PASSWORD,
+            clientId: VENDOR_ATD_CLIENT_ID,
+            locationNumber: VENDOR_ATD_LOCATION_NUMBER,
+            pageSize: parseInt(VENDOR_ATD_PAGE_SIZE ?? '500', 10),
+            maxPages: VENDOR_ATD_MAX_PAGES ? parseInt(VENDOR_ATD_MAX_PAGES, 10) : undefined,
+            pricing: { markupMultiplier: parseFloat(VENDOR_ATD_MARKUP ?? '1.4') },
+          },
           'wheelpros-wheels': {
             enabled: VENDOR_WHEELPROS_WHEELS_ENABLED === 'true',
             feedPath: VENDOR_WHEELPROS_WHEEL_FEED_PATH,
