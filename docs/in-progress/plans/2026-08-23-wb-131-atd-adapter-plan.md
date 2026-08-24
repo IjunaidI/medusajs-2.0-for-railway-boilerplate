@@ -8,6 +8,13 @@
 
 **Tech Stack:** TypeScript, Node 22 global `fetch` (no new dependency), Jest (`@swc/jest`), Zod for row validation (already used by the WheelPros adapters).
 
+> **STATUS 2026-08-24 — Tasks 1-9 COMPLETE and committed. Task 10 (live dry run)
+> is BLOCKED pending a decision: `backend/.env` points at the PRODUCTION database
+> (`trolley.proxy.rlwy.net`), and a dry run writes ~1,500 rows to
+> `vendor_feed_staging` plus a run record — the append-only tables WB-129 found had
+> grown to 17.6 GB. A zero-write end-to-end verification ran instead; results in
+> section "Verification without a database" below.**
+
 **Spec:** [`docs/reference/atd-connect-api.md`](../../reference/atd-connect-api.md) — the distilled API reference, including §20 (live sandbox measurements). Backlog item: **WB-131** in [`docs/future/BACKLOG.md`](../../future/BACKLOG.md).
 
 ---
@@ -1947,3 +1954,39 @@ git commit -m "docs(WB-131): record the ATD sandbox dry-run result"
 - **Finish normalization for ATD's vocabulary.** ATD returns `Grey/Anthracite`, `Polished/Machined` and a meaningless `More Colors`; our `normalizeFinish` has three buckets. Widening it is a WB-030 lockstep change across backend, storefront and the shared golden fixture, and deserves its own task once we see the real distribution.
 - **The `runDateVendor` idempotency gap.** ATD publishes no feed date, so the "same feed = no-op" short-circuit cannot dedupe ATD runs. Acceptable for now; worth revisiting if run cost becomes a problem.
 - **Retail price strategy.** Task 2 ships a flat configurable markup with a MAP floor. Per-brand or per-category margin rules are WB-024.
+
+
+---
+
+## Verification without a database (2026-08-24)
+
+`backend/src/scripts/atd-verify.ts` runs **fetch → parse → normalize → staging gate**
+against the live sandbox and performs **zero database writes**, so it can be run
+safely while `.env` points at production. Measured:
+
+| | atd-wheels | atd-tires |
+|---|---|---|
+| Fetched (2 pages) | 1,000 | 997 |
+| Parsed | 1,000 | 997 |
+| **Passed the staging gate** | **1,000** | **997** |
+| Skipped | none | none |
+| Normalize errors | 0 | 0 |
+| Product groups | 141 | 106 |
+| Price range | $95.99 — $1,218 (median $341.99) | $59.99 — $767.99 (median $296.99) |
+| Facet health | bolt-canonical 999/1000 | size axis 997/997 |
+
+The grouping ratios look right: ~7 variants per wheel product and ~9 sizes per tyre
+product, which is the shape the wheel/tyre grouping models expect.
+
+**One outlier:** 1 wheel of 1,000 produced no canonical bolt pattern. `bolt-pattern.ts`
+passes an unparseable value through rather than blanking it, so that wheel is still
+searchable by raw pattern — it just will not match a vehicle by canonical PCD. Not
+chased further; it is 0.1% and the degradation is the designed one.
+
+## Remaining for Task 10
+
+1. Decide where the dry run should target (see status note above).
+2. `rm -rf backend/.medusa/server` — the documented stale-config trap.
+3. `pnpm vendor-sync:dry-run atd-wheels`, then confirm staged rows carry `price > 0`
+   (remember `deleted_at is null`; every index on those tables is partial).
+4. Add the `nationwide` question to the vendor doc — **done already**, it is question 11.

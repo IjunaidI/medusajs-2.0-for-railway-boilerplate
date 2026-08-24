@@ -1516,7 +1516,17 @@
 ## G15 · Second vendor — ATD (American Tire Distributors) (2026-08-23)
 
 ### WB-131 · ATDConnect API integration — second vendor-sync adapter   [research done]
-- status: **research done + sandbox VERIFIED 2026-08-23** — API fully analysed, reference doc written, live test credentials probed end-to-end. No code yet.
+- status: **ADAPTER BUILT 2026-08-24 — Tasks 1-9 of the plan complete and committed to `main`
+  (9 commits, unpushed). Both adapters (`atd-wheels`, `atd-tires`) are registered, configured and
+  verified end-to-end against the live sandbox with **zero database writes** via
+  `backend/src/scripts/atd-verify.ts`: 1,000 wheels and 997 tyres fetched, parsed, normalized and
+  **all 1,997 passed the staging gate** (0 skips, 0 normalize errors), forming 141 wheel groups and
+  106 tyre groups. Backend suite 692 passing, tsc 0, `medusa build` 0.
+  **⚠️ Task 10 (live `vendor-sync:dry-run`) is NOT done and is a deliberate hold:** `backend/.env`
+  points at the PRODUCTION database, and a dry run writes ~1,500 rows to `vendor_feed_staging` plus
+  a run record — the append-only tables WB-129 measured at 17.6 GB. Needs a target decision first.
+  Plan + measurements: [`plans/2026-08-23-wb-131-atd-adapter-plan.md`](../in-progress/plans/2026-08-23-wb-131-atd-adapter-plan.md).
+- prior status: **research done + sandbox VERIFIED 2026-08-23** — API fully analysed, reference doc written, live test credentials probed end-to-end. No code yet.
 - credentials: ATD issued sandbox access 2026-08-13 (NDA signed). In `backend/.env` as `VENDOR_ATD_*` (gitignored). **`locationnumber` = `1208146`** (METROPLEX WHEELS AND TIRES, Irving TX; customer `519926`, servicing DC `605` + 17 localplus DCs) — it was in the Aug 10 thread, not the credentials mail. Verified working against `testws.atdconnect.com`.
 - sandbox is REAL data: **34,101 products** (~4,200 `custom wheels`, ~13,000 `passenger tires`), live stock (45% of sampled wheels / 60% of tyres in stock), images on 100% of sampled products.
 - area: backend/vendor-sync (new adapter), backend/medusa-config.js
