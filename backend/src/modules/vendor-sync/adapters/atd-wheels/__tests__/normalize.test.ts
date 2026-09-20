@@ -44,52 +44,72 @@ const row = (over: Record<string, string> = {}) => ({
   },
 })
 
+// The bolt-pattern dimension was added AFTER a live apply proved styleid
+// alone is too coarse: of 75 applied products the 28 with one bolt pattern
+// were buyable and the 47 with more than one rendered "Out of stock" with no
+// add-to-cart, because the PDP's Diameter x Width grid has no bolt-pattern
+// dimension and defaulted to an empty cell.
 describe("computeAtdWheelGroupKey", () => {
-  it("groups by brand + styleid, so every finish of a style is ONE product", () => {
-    const a = computeAtdWheelGroupKey({
-      brand: "Maxxim", styleId: "43758", style: "41MB Ferris", partNumber: "A1",
+  const key = (o: Partial<Parameters<typeof computeAtdWheelGroupKey>[0]>) =>
+    computeAtdWheelGroupKey({
+      brand: "Maxxim", styleId: "43758", style: "41MB Ferris",
+      partNumber: "A1", boltPatternRaw: "5X114.3", ...o,
     })
-    const b = computeAtdWheelGroupKey({
-      brand: "Maxxim", styleId: "43758", style: "41MB Ferris", partNumber: "A2",
-    })
-    expect(a).toBe(b)
+
+  it("groups sizes of one style+drilling into ONE product", () => {
+    expect(key({ partNumber: "A1" })).toBe(key({ partNumber: "A2" }))
+  })
+
+  it("SPLITS a style that ATD sells in more than one bolt pattern", () => {
+    // The whole reason this dimension exists.
+    expect(key({ boltPatternRaw: "5X114.3" })).not.toBe(key({ boltPatternRaw: "5X100" }))
+  })
+
+  it("does NOT split on unit -- 5X4.50 and 5X114.3 are the same drilling", () => {
+    // Keying on raw text would split one product in two purely on how the
+    // vendor happened to write the pattern.
+    expect(key({ boltPatternRaw: "5X4.50" })).toBe(key({ boltPatternRaw: "5X114.3" }))
+  })
+
+  it("is independent of the order ATD listed boltpattern1..4 in", () => {
+    expect(key({ boltPatternRaw: "5X110/115" })).toBe(key({ boltPatternRaw: "5X115/110" }))
+  })
+
+  it("keeps a dual-drilled wheel apart from a single-drilled one", () => {
+    expect(key({ boltPatternRaw: "5X110/115" })).not.toBe(key({ boltPatternRaw: "5X110" }))
   })
 
   it("keeps different styles of the same brand apart", () => {
-    expect(
-      computeAtdWheelGroupKey({ brand: "Maxxim", styleId: "1", style: "x", partNumber: "A1" })
-    ).not.toBe(
-      computeAtdWheelGroupKey({ brand: "Maxxim", styleId: "2", style: "y", partNumber: "A1" })
-    )
+    expect(key({ styleId: "1" })).not.toBe(key({ styleId: "2" }))
   })
 
   it("keeps the same styleid apart across brands", () => {
-    // styleid is only unique WITHIN a brand as far as we know, so the brand
-    // must stay in the key or two vendors' styles could merge.
-    expect(
-      computeAtdWheelGroupKey({ brand: "Ultra", styleId: "1", style: "x", partNumber: "A1" })
-    ).not.toBe(
-      computeAtdWheelGroupKey({ brand: "Pacer", styleId: "1", style: "x", partNumber: "A1" })
-    )
+    // styleid is only unique WITHIN a brand as far as we know.
+    expect(key({ brand: "Ultra" })).not.toBe(key({ brand: "Pacer" }))
   })
 
-  it("falls back to a per-SKU key when styleid is missing, never merging strangers", () => {
-    const a = computeAtdWheelGroupKey({
-      brand: "Maxxim", styleId: null, style: null, partNumber: "A1",
-    })
-    const b = computeAtdWheelGroupKey({
-      brand: "Maxxim", styleId: "", style: null, partNumber: "A2",
-    })
+  it("falls back to a per-SKU key when styleid is missing", () => {
+    const a = key({ styleId: null, partNumber: "A1" })
+    const b = key({ styleId: "", partNumber: "A2" })
     expect(a).not.toBe(b)
     expect(a).toContain("a1")
   })
 
+  it("isolates a row with no bolt pattern rather than merging on style alone", () => {
+    expect(key({ boltPatternRaw: "", partNumber: "A9" })).toBe("sku:a9")
+    expect(key({ boltPatternRaw: null, partNumber: "A9" })).toBe("sku:a9")
+  })
+
+  it("keeps an unparseable pattern as a dimension instead of dropping it", () => {
+    const a = key({ boltPatternRaw: "MULTI" })
+    const b = key({ boltPatternRaw: "SPECIAL" })
+    expect(a).not.toBe(b)
+    expect(a).not.toMatch(/^sku:/)
+  })
+
   it("is case- and whitespace-insensitive", () => {
-    expect(
-      computeAtdWheelGroupKey({ brand: " maxxim ", styleId: "43758", style: null, partNumber: "A1" })
-    ).toBe(
-      computeAtdWheelGroupKey({ brand: "MAXXIM", styleId: " 43758", style: null, partNumber: "A1" })
-    )
+    expect(key({ brand: " maxxim ", styleId: "43758" }))
+      .toBe(key({ brand: "MAXXIM", styleId: " 43758" }))
   })
 })
 

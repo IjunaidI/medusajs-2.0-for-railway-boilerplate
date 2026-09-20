@@ -80,7 +80,13 @@ export function normalizeAtdWheelRow(
     // recorded as a known gap in the plan.
     runDateVendor: new Date(),
     stockByWarehouse: atdStockByWarehouse(availability),
-    groupKey: computeAtdWheelGroupKey({ brand, styleId, style, partNumber: row.partNumber }),
+    groupKey: computeAtdWheelGroupKey({
+      brand,
+      styleId,
+      style,
+      partNumber: row.partNumber,
+      boltPatternRaw,
+    }),
     displayStyleNo: styleId,
     finish,
     diameterIn: numOr(raw.spec_wheeldiameter, 0),
